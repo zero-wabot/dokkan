@@ -65,7 +65,7 @@ function quantityFor(clause, itemName) {
  * Decide whether a model reply may be shown to the customer.
  * Returns {ok:true} or {ok:false, reason, claim}.
  */
-function checkReply(reply, catalog, shop = {}) {
+function checkReply(reply, catalog, shop = {}, context = "") {
   const text = String(reply || "");
   if (FOREIGN.test(text)) return { ok: false, reason: "foreign_currency" };
 
@@ -77,7 +77,11 @@ function checkReply(reply, catalog, shop = {}) {
 
   // Totals built from products named anywhere in the reply, so a closing line
   // like "الإجمالي 170 جنيه" can still be checked.
-  const replyMentioned = items.filter(i => normalize(text).includes(normalize(i.name)));
+  // A short answer often does not repeat the product name ("الاتنين بـ240 جنيه"),
+  // so the customer's last message counts as context for what is being priced.
+  const contextText = normalize(context || "");
+  const replyMentioned = items.filter(i =>
+    normalize(text).includes(normalize(i.name)) || contextText.includes(normalize(i.name)));
   let replyTotals = new Set([0]);
   if (replyMentioned.length > 0 && replyMentioned.length <= 6) {
     for (const item of replyMentioned) {
@@ -93,7 +97,11 @@ function checkReply(reply, catalog, shop = {}) {
     const claims = claimsIn(clause);
     if (!claims.length) continue;
 
-    const mentioned = items.filter(i => normalize(clause).includes(normalize(i.name)));
+    let mentioned = items.filter(i => normalize(clause).includes(normalize(i.name)));
+    if (mentioned.length === 0) {
+      const fromContext = items.filter(i => contextText.includes(normalize(i.name)));
+      if (fromContext.length === 1) mentioned = fromContext;
+    }
 
     if (mentioned.length === 0) {
       // A price with no product named: only a catalogue price or the delivery fee.
