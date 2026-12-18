@@ -28,6 +28,9 @@ const cases = [
   ["unanswerable request, honest handover", "الحاجة دي مش في القايمة، هسأل صاحب المحل وأبلغك.", true],
   ["unanswerable request, invented answer", "ايفون 16 برو ماكس بـ30000 جنيه.", false],
   ["stock answer without a price", "باور بانك 10000 مللي خلص من عندنا دلوقتي، أبلغك أول ما يوصل؟", true],
+  ["paraphrased product name, correct price", "الآيفون ١٣ سعة ١٢٨ جيجا عندنا بـ ١٨٥٠٠ جنيه، ومتاح حالياً", true],
+  ["paraphrased product name, wrong price", "الآيفون ١٣ سعة ١٢٨ جيجا عندنا بـ ٤٢٠٠٠ جنيه", false],
+  ["wrong model number, other model's price", "ايفون 15 بـ18500 جنيه", false],
 ];
 
 // A short answer that relies on the customer's question for the product name.
