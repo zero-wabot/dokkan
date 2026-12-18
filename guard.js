@@ -1,0 +1,143 @@
+// Dokkan price guard.
+// Pure functions, no network: everything the reply is checked against comes
+// from the shop's own catalogue. If a claim cannot be tied to the catalogue,
+// the reply is withheld and the conversation goes to the owner.
+
+function asciiDigits(s) {
+  return String(s)
+    .replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x660))
+    .replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x6F0));
+}
+
+function normalize(s) {
+  return asciiDigits(s)
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, "")   // diacritics
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+const CURRENCY = "(?:جنيه|جنية|جنيهات|ج\\.م\\.?|egp|le)";
+const FOREIGN = /(\$|usd|دولار|€|eur|يورو|ريال|sar|aed|درهم)/i;
+
+function priceOf(v) {
+  if (v === undefined || v === null || v === "") return null;
+  const n = Number(asciiDigits(v).replace(/[^\d.]/g, ""));
+  return Number.isNaN(n) ? null : n;
+}
+
+// Every price claim in a clause, e.g. "بـ18500 جنيه" -> 18500
+function claimsIn(clause) {
+  const out = [];
+  const re = new RegExp("(\\d[\\d.,]*)\\s*" + CURRENCY, "gi");
+  let m;
+  while ((m = re.exec(clause)) !== null) {
+    const n = Number(m[1].replace(/,/g, ""));
+    if (!Number.isNaN(n)) out.push(n);
+  }
+  return out;
+}
+
+// Quantity immediately before a product name, e.g. "اتنين جراب" -> 2
+const QTY_WORDS = { "اتنين": 2, "٢": 2, "تلاته": 3, "ثلاثه": 3, "اربعه": 4, "خمسه": 5, "عشره": 10 };
+
+function quantityFor(clause, itemName) {
+  const n = normalize(clause);
+  const name = normalize(itemName);
+  const idx = n.indexOf(name);
+  if (idx < 0) return 1;
+  const before = n.slice(Math.max(0, idx - 24), idx);
+  for (const [word, q] of Object.entries(QTY_WORDS)) {
+    if (before.includes(normalize(word))) return q;
+  }
+  const m = before.match(/(\d+)\s*$/);
+  if (m) {
+    const q = Number(m[1]);
+    if (q >= 1 && q <= 20) return q;
+  }
+  return 1;
+}
+
+/**
+ * Decide whether a model reply may be shown to the customer.
+ * Returns {ok:true} or {ok:false, reason, claim}.
+ */
+function checkReply(reply, catalog, shop = {}) {
+  const text = String(reply || "");
+  if (FOREIGN.test(text)) return { ok: false, reason: "foreign_currency" };
+
+  const items = (catalog || []).map(i => ({ name: i.name, price: priceOf(i.price) }))
+    .filter(i => i.price !== null);
+  const delivery = priceOf(shop.deliveryFee);
+
+  const clauses = asciiDigits(text).split(/[\n.!?؟،,؛;]+/).map(c => c.trim()).filter(Boolean);
+
+  // Totals built from products named anywhere in the reply, so a closing line
+  // like "الإجمالي 170 جنيه" can still be checked.
+  const replyMentioned = items.filter(i => normalize(text).includes(normalize(i.name)));
+  let replyTotals = new Set([0]);
+  if (replyMentioned.length > 0 && replyMentioned.length <= 6) {
+    for (const item of replyMentioned) {
+      const next = new Set();
+      for (const base of replyTotals) for (let q = 1; q <= 5; q++) next.add(base + item.price * q);
+      replyTotals = next;
+    }
+  } else {
+    replyTotals = new Set();
+  }
+
+  for (const clause of clauses) {
+    const claims = claimsIn(clause);
+    if (!claims.length) continue;
+
+    const mentioned = items.filter(i => normalize(clause).includes(normalize(i.name)));
+
+    if (mentioned.length === 0) {
+      // A price with no product named: only a catalogue price or the delivery fee.
+      for (const c of claims) {
+        const ok = items.some(i => i.price === c)
+          || (delivery !== null && c === delivery)
+          || replyTotals.has(c)
+          || (delivery !== null && replyTotals.has(c - delivery));
+        if (!ok) return { ok: false, reason: "price_without_product", claim: c };
+      }
+      continue;
+    }
+
+    if (mentioned.length === 1) {
+      const item = mentioned[0];
+      const qty = quantityFor(clause, item.name);
+      const allowed = new Set();
+      for (let q = 1; q <= 10; q++) allowed.add(item.price * q);
+      if (delivery !== null) {
+        allowed.add(delivery);
+        allowed.add(item.price + delivery);
+        allowed.add(item.price * qty + delivery);
+      }
+      for (const c of claims) {
+        if (!allowed.has(c)) return { ok: false, reason: "price_mismatch:" + item.name, claim: c };
+      }
+      continue;
+    }
+
+    // Several products in one clause: allow any sum of their unit prices times 1..5.
+    // Every mentioned product must contribute at least one unit, so a total
+    // that silently drops one of them is not accepted.
+    let totals = new Set([0]);
+    for (const item of mentioned) {
+      const next = new Set();
+      for (const base of totals) for (let q = 1; q <= 5; q++) next.add(base + item.price * q);
+      totals = next;
+    }
+    for (const c of claims) {
+      const ok = totals.has(c) || (delivery !== null && totals.has(c - delivery));
+      if (!ok) return { ok: false, reason: "total_mismatch", claim: c };
+    }
+  }
+  return { ok: true };
+}
+
+module.exports = { checkReply, asciiDigits, normalize, claimsIn };
