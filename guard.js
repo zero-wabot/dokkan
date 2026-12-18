@@ -20,6 +20,22 @@ function normalize(s) {
     .trim();
 }
 
+// A reply rarely repeats the catalogue string exactly ("الآيفون ١٣ سعة ١٢٨ جيجا"
+// for "ايفون 13 128 جيجا"), so match on the distinctive tokens instead: the
+// longest word plus every number in the name.
+function mentions(haystack, itemName) {
+  const hay = normalize(haystack);
+  const name = normalize(itemName);
+  if (!name) return false;
+  if (hay.includes(name)) return true;
+  const tokens = name.split(" ").filter(Boolean);
+  const numbers = tokens.filter(t => /^\d+$/.test(t));
+  const words = tokens.filter(t => !/^\d+$/.test(t));
+  if (!numbers.every(n => hay.includes(n))) return false;
+  const longest = words.sort((a, b) => b.length - a.length)[0];
+  return longest ? hay.includes(longest) : numbers.length > 0;
+}
+
 const CURRENCY = "(?:جنيه|جنية|جنيهات|ج\\.م\\.?|egp|le)";
 const FOREIGN = /(\$|usd|دولار|€|eur|يورو|ريال|sar|aed|درهم)/i;
 
@@ -80,8 +96,7 @@ function checkReply(reply, catalog, shop = {}, context = "") {
   // A short answer often does not repeat the product name ("الاتنين بـ240 جنيه"),
   // so the customer's last message counts as context for what is being priced.
   const contextText = normalize(context || "");
-  const replyMentioned = items.filter(i =>
-    normalize(text).includes(normalize(i.name)) || contextText.includes(normalize(i.name)));
+  const replyMentioned = items.filter(i => mentions(text, i.name) || mentions(context || "", i.name));
   let replyTotals = new Set([0]);
   if (replyMentioned.length > 0 && replyMentioned.length <= 6) {
     for (const item of replyMentioned) {
@@ -97,13 +112,21 @@ function checkReply(reply, catalog, shop = {}, context = "") {
     const claims = claimsIn(clause);
     if (!claims.length) continue;
 
-    let mentioned = items.filter(i => normalize(clause).includes(normalize(i.name)));
+    let mentioned = items.filter(i => mentions(clause, i.name));
     if (mentioned.length === 0) {
-      const fromContext = items.filter(i => contextText.includes(normalize(i.name)));
+      const fromContext = items.filter(i => mentions(context || "", i.name));
       if (fromContext.length === 1) mentioned = fromContext;
     }
 
     if (mentioned.length === 0) {
+      // The clause names something the catalogue knows but no product matched it
+      // (e.g. "ايفون 15" when only "ايفون 13" is in the list): refuse to price it.
+      const vocab = new Set();
+      for (const i of items) for (const t of normalize(i.name).split(" ")) if (t.length >= 3 && !/^\d+$/.test(t)) vocab.add(t);
+      const clauseWords = normalize(clause).split(" ");
+      if (clauseWords.some(w => vocab.has(w))) {
+        return { ok: false, reason: "unknown_product_with_price", claim: claims[0] };
+      }
       // A price with no product named: only a catalogue price or the delivery fee.
       for (const c of claims) {
         const ok = items.some(i => i.price === c)
