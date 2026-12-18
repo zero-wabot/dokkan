@@ -116,8 +116,10 @@ function checkReply(reply, catalog, shop = {}, context = "") {
 
     let mentioned = items.filter(i => mentions(clause, i.name));
     if (mentioned.length === 0) {
-      const fromContext = items.filter(i => mentions(context || "", i.name));
-      if (fromContext.length === 1) mentioned = fromContext;
+      // The clause itself may split a product's name across commas ("ايفون ١٣ بـ ١٨٥٠٠ جنيه، ١٢٨ جيجا"),
+      // so fall back to what the whole reply (plus the question) is about.
+      if (replyMentioned.length === 1) mentioned = replyMentioned;
+      else if (replyMentioned.length > 1) mentioned = replyMentioned;
     }
 
     if (mentioned.length === 0) {
