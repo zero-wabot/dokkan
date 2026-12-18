@@ -33,6 +33,7 @@ const cases = [
   ["wrong model number, other model's price", "ايفون 15 بـ18500 جنيه", false],
   ["thousands separator in the price", "ايفون 13 بمساحة 128 جيجا بـ 18,500 جنيه، ومتاح قطعتين", true],
   ["thousands separator with a wrong price", "ايفون 13 بمساحة 128 جيجا بـ 19,500 جنيه", false],
+  ["product name split across clauses", "ايفون ١٣ بـ ١٨٥٠٠ جنيه، ١٢٨ جيجا، ومتوفر قطعتين", true],
 ];
 
 // A short answer that relies on the customer's question for the product name.
