@@ -94,7 +94,8 @@ async function chat(body) {
   reply = reply.trim();
   if (!reply) return { status: 502, json: { error: "empty_reply" } };
 
-  const verdict = checkReply(reply, catalog, { deliveryFee: deliveryFeeOf(shop) });
+  const lastUser = [...messages].reverse().find(m => m.role !== "assistant");
+  const verdict = checkReply(reply, catalog, { deliveryFee: deliveryFeeOf(shop) }, lastUser ? lastUser.content : "");
   if (!verdict.ok) {
     return { status: 200, json: {
       reply: "لحظة واحدة، هتأكد من السعر ده وأرد عليك.",
@@ -102,6 +103,7 @@ async function chat(body) {
       guard: "blocked",
       reason: verdict.reason,
       blocked: verdict.claim ?? null,
+      draft: reply,
     } };
   }
   return { status: 200, json: { reply, handover: /صاحب المحل|هيكلمك|هيبلغك/.test(reply), guard: "ok" } };
