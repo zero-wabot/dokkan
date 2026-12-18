@@ -51,12 +51,12 @@ the product's name as written in the catalogue, so a reply that refers to a prod
 different nickname can escape the binding. It also does not judge whether the advice is
 good, only whether the money numbers are consistent with the list.
 
-`node test/guard.test.js` runs 24 cases against a fixed synthetic catalogue: correct
+`node test/guard.test.js` runs 25 cases against a fixed synthetic catalogue: correct
 prices in both digit systems, a price taken from the wrong product, a foreign currency,
 quantity totals (right and wrong), sums of two products (right and wrong), price plus
 delivery, paraphrased product names with the right and the wrong price, a wrong model
 number carrying another model's price, an invented price with no product behind it, a price written with a thousands
-separator, and an unanswerable request handled honestly. All 24 pass.
+separator, and an unanswerable request handled honestly. All 25 pass.
 
 ## How it is built
 
