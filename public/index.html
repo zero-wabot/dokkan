@@ -187,7 +187,7 @@ async function ask(text) {
     }
     const tags = [];
     if (data.handover) tags.push('<span class="tag">🔔 تحويل لصاحب المحل</span>');
-    if (data.guard === "blocked_invented_price") tags.push('<span class="tag">اتمنع سعر مش في القايمة</span>');
+    if (data.guard === "blocked") tags.push('<span class="tag">اتمنع: السعر مش متطابق مع القايمة</span>');
     else tags.push('<span class="tag ok">مطابق للقايمة</span>');
     bubble("assistant", data.reply, tags.join(" "));
     history.push({ role: "assistant", content: data.reply });
