@@ -1,72 +1,90 @@
 # دُكّان — Dokkan
 
-An Egyptian-Arabic shop assistant for WhatsApp. The shop owner pastes their price list;
-the assistant answers customers in Egyptian colloquial Arabic (and Franco-Arabic), quotes
-only prices that are in that list, and hands the conversation to the owner for anything it
-cannot ground: haggling, orders, complaints, and items that are not in the catalogue.
+An Egyptian-Arabic shop assistant for WhatsApp. The shop owner pastes a price list;
+the assistant answers customers in Egyptian colloquial Arabic (and Franco-Arabic) using
+only what is in that list, and hands the conversation to the owner when it cannot ground
+an answer.
 
-Built for **Syntax Hacks 2026** (14 Dec 2026 – 17 Jan 2027), solo entry, in the
-**Best use of Adaption** track.
+Built for **Syntax Hacks 2026** (14 Dec 2026 – 17 Jan 2027), solo entry, **Best use of Adaption** track.
 
 ## The problem
 
 A small Cairo shop answers the same questions all day on WhatsApp: "بكام؟", "موجود؟",
-"بتوصلوا فين؟". The owner answers between customers, at midnight, and gets it wrong when
-they are tired. Generic chatbots make it worse: they invent a price, and the shop has to
-apologise for it in front of the customer.
+"بتوصلوا فين؟". The owner answers between customers and at midnight, and a generic
+chatbot makes it worse by inventing a price the shop then has to apologise for.
 
 ## What this does
 
-- **Catalogue in, answers out.** The owner pastes a price list (name | price | stock).
-  Every price the assistant writes is checked against that list before it is sent.
-- **A price guard that fails closed.** If the model writes a number that is not in the
-  catalogue, the reply is replaced with "لحظة واحدة، هتأكد من السعر" and the conversation
-  is flagged for the owner. The guard runs in the Worker, not in the prompt.
+- **Catalogue in, answers out.** The owner pastes `name | price | stock` lines. The
+  assistant answers from that list and from nothing else.
+- **A price guard that runs in the backend, not in the prompt.** Every price claim in a
+  reply is checked against the catalogue before the customer sees it. A claim that does
+  not match is replaced with "لحظة واحدة، هتأكد من السعر ده وأرد عليك" and the
+  conversation is flagged for the owner.
 - **Handover instead of guessing.** Haggling, orders, complaints, warranty questions and
-  unknown products all end with a visible handover badge for the owner.
+  products that are not in the catalogue end with a visible handover badge.
 - **Egyptian Arabic and Franco.** "3andko charger type c?" and "عندكو شاحن تايب سي؟" get
   the same answer.
+
+## What the price guard actually checks
+
+`guard.js` is pure functions with no network access. Given a reply and a catalogue it:
+
+1. Rejects any reply that mentions a currency other than the Egyptian pound.
+2. Reads every number that is attached to a currency word (جنيه / ج.م / EGP / LE), in
+   Arabic-Indic or ASCII digits.
+3. If a clause names exactly one product, the claimed number must equal that product's
+   price times a quantity (1–10), or that amount plus the delivery fee.
+4. If a clause names several products, the claimed number must equal a sum of those
+   products at 1–5 units each, optionally plus delivery.
+5. If a clause names no product, the number must equal a catalogue price, the delivery
+   fee, or a total built from products named elsewhere in the same reply.
+
+**What it does not do.** It is a catalogue matcher, not a proof of correctness. It cannot
+catch a wrong claim phrased without a currency word, and it binds a price to a product by
+the product's name as written in the catalogue, so a reply that refers to a product by a
+different nickname can escape the binding. It also does not judge whether the advice is
+good, only whether the money numbers are consistent with the list.
+
+`node test/guard.test.js` runs 17 cases against a fixed synthetic catalogue: correct
+prices in both digit systems, a price taken from the wrong product, a foreign currency,
+quantity totals (right and wrong), sums of two products (right and wrong), price plus
+delivery, an invented price with no product behind it, and an unanswerable request handled
+honestly. All 17 pass.
 
 ## How it is built
 
 ```
-index.html   the shop panel and the customer chat (static, GitHub Pages)
-worker.js    Cloudflare Worker: prompt, Adaption call, price guard, CORS
-data/        the Egyptian-Arabic shop-support training set
+index.html, public/index.html   the shop panel and the customer chat (static)
+server.js                       Node backend: prompt, Adaption call, price guard, rate limit
+guard.js                        the price guard (pure, tested)
+test/guard.test.js              the guard's test cases
+data/train.csv                  Egyptian-Arabic shop-support training set
+data/make_dataset.py            rebuilds that set
 ```
 
-The Worker holds the Adaption key and calls Adaption's Responses API
-(`POST /api/v1/responses`). The model is trained with **Adaption AutoScientist** on
-`data/train.csv` (Egyptian-Arabic shop-support Q&A written for this project), and the
-site is served through an Adaption stack so the model keeps improving from real
-conversations.
+The backend holds the Adaption key in an environment variable and calls Adaption's
+Responses API (`POST /api/v1/responses`). The model is trained with **Adaption
+AutoScientist** on `data/train.csv`.
+
+Public chat calls are rate limited per IP (30 per hour) and globally (600 per hour) so a
+public URL cannot drain the Adaption credits.
 
 ## Run it locally
 
 ```bash
-python3 data/make_dataset.py          # rebuilds data/train.csv
-# serve the static page
-python3 -m http.server 8080
-```
-
-The page reads the Worker URL from `localStorage`; open `index.html#dev` once to point it at
-your own deployment.
-
-## Deploy the Worker
-
-```bash
-export ADAPTION_API_KEY=...           # never commit this
-# set the secret in Cloudflare, then upload worker.js as a Worker with the
-# /api/chat and /api/health routes
+python3 data/make_dataset.py            # rebuild the training set
+node test/guard.test.js                 # the guard's tests
+ADAPTION_API_KEY=... node server.js     # http://localhost:8080
 ```
 
 ## Training data
 
-`data/train.csv` has one row per customer question with the reply the shop would send.
-It is written for this project from a real shop catalogue shape (mobile shop in Cairo);
-no third-party chat logs or scraped data are included. Prices in the training set belong to
-the sample shop, which is why the Worker still re-checks every number against the live
-catalogue at answer time.
+`data/train.csv` holds one customer question per row with the reply the shop would send.
+It was written for this project from a synthetic mobile-shop catalogue in Cairo; it
+contains no real shop's price list and no third-party chat logs. Prices in the training set
+belong to the sample shop, which is why the backend still re-checks every number against
+the live catalogue at answer time.
 
 ## Licence
 
