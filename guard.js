@@ -89,7 +89,9 @@ function checkReply(reply, catalog, shop = {}, context = "") {
     .filter(i => i.price !== null);
   const delivery = priceOf(shop.deliveryFee);
 
-  const clauses = asciiDigits(text).split(/[\n.!?؟،,؛;]+/).map(c => c.trim()).filter(Boolean);
+  // "18,500" must not be split into two numbers by the clause splitter.
+  const cleaned = asciiDigits(text).replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
+  const clauses = cleaned.split(/[\n.!?؟،,؛;]+/).map(c => c.trim()).filter(Boolean);
 
   // Totals built from products named anywhere in the reply, so a closing line
   // like "الإجمالي 170 جنيه" can still be checked.
