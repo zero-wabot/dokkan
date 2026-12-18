@@ -1,0 +1,13 @@
+{
+  "name": "dokkan",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Egyptian-Arabic shop assistant: answers customers from the shop price list, never invents a price.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build": "node -e \"console.log('no build step')\""
+  },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
