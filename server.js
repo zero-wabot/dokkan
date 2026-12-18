@@ -1,13 +1,46 @@
 // Dokkan backend — plain Node, no dependencies.
-// Serves the shop page and proxies chat to Adaption with the price guard.
-// Works on Render, Fly, a Hugging Face Space, or locally: `node server.js`.
+// Serves the shop page and proxies chat to Adaption. The API key lives in the
+// environment, never in the page and never in the repo.
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const { checkReply } = require("./guard.js");
 
 const PORT = process.env.PORT || 8080;
 const ADAPTION_URL = "https://api.prod.adaptionlabs.ai/api/v1/responses";
 const MODEL = process.env.MODEL || "glm-5.3-flash";
+const MAX_OUTPUT_TOKENS = 500;
+
+// Public endpoint: keep strangers from draining the Adaption credits.
+const WINDOW_MS = 60 * 60 * 1000;
+const PER_IP_LIMIT = 30;
+const GLOBAL_LIMIT = 600;
+const hits = new Map();
+let globalHits = { count: 0, resetAt: Date.now() + WINDOW_MS };
+
+function rateLimited(ip) {
+  const now = Date.now();
+  if (now > globalHits.resetAt) globalHits = { count: 0, resetAt: now + WINDOW_MS };
+  if (globalHits.count >= GLOBAL_LIMIT) return true;
+  const rec = hits.get(ip);
+  if (!rec || now > rec.resetAt) {
+    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+  } else {
+    if (rec.count >= PER_IP_LIMIT) return true;
+    rec.count++;
+  }
+  globalHits.count++;
+  if (hits.size > 5000) {
+    for (const [k, v] of hits) if (now > v.resetAt) hits.delete(k);
+  }
+  return false;
+}
+
+function deliveryFeeOf(shop) {
+  const raw = String(shop.deliveryFee ?? shop.delivery ?? "");
+  const m = raw.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x660)).match(/\d+/);
+  return m ? Number(m[0]) : null;
+}
 
 function catalogueBlock(catalog, shop) {
   const lines = catalog.map(i =>
@@ -37,34 +70,6 @@ function systemPrompt(catalog, shop) {
 ${catalogueBlock(catalog, shop)}`;
 }
 
-// Arabic-Indic digits are what an Egyptian customer and a good reply both use.
-function asciiDigits(s) {
-  return String(s)
-    .replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x660))
-    .replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x6F0));
-}
-
-function moneyTokens(text) {
-  const out = []; const re = /(\d[\d.,]*)\s*(?:جنيه|جنية|ج\.م|egp|le\b)?/gi; let m;
-  text = asciiDigits(text);
-  while ((m = re.exec(text)) !== null) {
-    const n = Number(m[1].replace(/,/g, ""));
-    if (!Number.isNaN(n) && n >= 1) out.push(n);
-  }
-  return out;
-}
-
-function cataloguePrices(catalog) {
-  const set = new Set();
-  for (const i of catalog) for (const v of [i.price, i.delivery, i.deposit]) {
-    if (v !== undefined && v !== null && v !== "") {
-      const n = Number(asciiDigits(v).replace(/[^\d.]/g, ""));
-      if (!Number.isNaN(n)) set.add(n);
-    }
-  }
-  return set;
-}
-
 async function chat(body) {
   const catalog = (Array.isArray(body.catalog) ? body.catalog : []).slice(0, 60);
   const shop = body.shop || {};
@@ -77,7 +82,7 @@ async function chat(body) {
   const res = await fetch(ADAPTION_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.ADAPTION_API_KEY}` },
-    body: JSON.stringify({ model: MODEL, input, max_output_tokens: 500 }),
+    body: JSON.stringify({ model: MODEL, input, max_output_tokens: MAX_OUTPUT_TOKENS }),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) return { status: 502, json: { error: "adaption_error", status: res.status } };
@@ -89,12 +94,22 @@ async function chat(body) {
   reply = reply.trim();
   if (!reply) return { status: 502, json: { error: "empty_reply" } };
 
-  const allowed = cataloguePrices(catalog);
-  const invented = moneyTokens(reply).filter(n => !allowed.has(n));
-  if (invented.length) {
-    return { status: 200, json: { reply: "لحظة واحدة، هتأكد من السعر ده وأرد عليك.", handover: true, guard: "blocked_invented_price", blocked: invented } };
+  const verdict = checkReply(reply, catalog, { deliveryFee: deliveryFeeOf(shop) });
+  if (!verdict.ok) {
+    return { status: 200, json: {
+      reply: "لحظة واحدة، هتأكد من السعر ده وأرد عليك.",
+      handover: true,
+      guard: "blocked",
+      reason: verdict.reason,
+      blocked: verdict.claim ?? null,
+    } };
   }
   return { status: 200, json: { reply, handover: /صاحب المحل|هيكلمك|هيبلغك/.test(reply), guard: "ok" } };
+}
+
+function send(res, status, obj) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" });
+  res.end(JSON.stringify(obj));
 }
 
 const server = http.createServer(async (req, res) => {
@@ -104,20 +119,21 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
 
   if (url.pathname === "/api/health") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    return res.end(JSON.stringify({ ok: true, model: MODEL, hasKey: Boolean(process.env.ADAPTION_API_KEY) }));
+    return send(res, 200, { ok: true, model: MODEL, hasKey: Boolean(process.env.ADAPTION_API_KEY) });
   }
   if (url.pathname === "/api/chat" && req.method === "POST") {
+    const ip = (req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress || "unknown";
+    if (rateLimited(ip)) {
+      return send(res, 429, { error: "rate_limited", message: "عدد الرسائل كتير دلوقتي، جرّب بعد شوية." });
+    }
     let raw = "";
-    req.on("data", c => (raw += c));
+    req.on("data", c => { raw += c; if (raw.length > 100_000) req.destroy(); });
     req.on("end", async () => {
       try {
         const out = await chat(JSON.parse(raw || "{}"));
-        res.writeHead(out.status, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify(out.json));
+        send(res, out.status, out.json);
       } catch (e) {
-        res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: String(e) }));
+        send(res, 500, { error: "server_error" });
       }
     });
     return;
@@ -132,4 +148,5 @@ const server = http.createServer(async (req, res) => {
   fs.createReadStream(full).pipe(res);
 });
 
-server.listen(PORT, () => console.log("dokkan on " + PORT));
+if (require.main === module) server.listen(PORT, () => console.log("dokkan on " + PORT));
+module.exports = { server };
