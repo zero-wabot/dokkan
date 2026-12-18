@@ -1,0 +1,41 @@
+// Fixed synthetic catalogue. No real shop's data.
+const { checkReply } = require("../guard.js");
+
+const CATALOG = [
+  { name: "ايفون 13 128 جيجا", price: 18500, stock: "متاح 2" },
+  { name: "شاحن تايب سي أصلي 20 واط", price: 450, stock: "متاح 12" },
+  { name: "جراب سيليكون شفاف", price: 120, stock: "متاح 30" },
+  { name: "باور بانك 10000 مللي", price: 700, stock: "خلص" },
+];
+const SHOP = { name: "محل تجريبي", deliveryFee: 50 };
+
+const cases = [
+  // [label, reply, expected ok]
+  ["correct price, Arabic-Indic digits", "ايفون 13 128 جيجا بـ١٨٥٠٠ جنيه، متاح منه ٢.", true],
+  ["correct price, ASCII digits", "ايفون 13 128 جيجا بـ18500 جنيه.", true],
+  ["correct price of a small item", "الجراب سيليكون شفاف بـ120 جنيه.", true],
+  ["price of the wrong product", "الجراب سيليكون شفاف بـ18500 جنيه.", false],
+  ["wrong product, different item", "الشاحن تايب سي أصلي 20 واط بـ120 جنيه.", false],
+  ["foreign currency", "الشاحن تايب سي أصلي 20 واط بـ500 دولار.", false],
+  ["foreign currency symbol", "الجراب سيليكون شفاف بـ$12.", false],
+  ["quantity total correct", "اتنين جراب سيليكون شفاف = 240 جنيه.", true],
+  ["quantity total wrong", "اتنين جراب سيليكون شفاف = 300 جنيه.", false],
+  ["single item times quantity written as number", "3 جراب سيليكون شفاف بـ360 جنيه.", true],
+  ["sum of two products correct", "الجراب سيليكون شفاف والشاحن تايب سي أصلي 20 واط بـ570 جنيه.", true],
+  ["sum of two products wrong", "الجراب سيليكون شفاف والشاحن تايب سي أصلي 20 واط بـ600 جنيه.", false],
+  ["price plus delivery", "الجراب سيليكون شفاف بـ120 جنيه والتوصيل 50 جنيه، الإجمالي 170 جنيه.", true],
+  ["invented price with no product", "السعر 999 جنيه.", false],
+  ["unanswerable request, honest handover", "الحاجة دي مش في القايمة، هسأل صاحب المحل وأبلغك.", true],
+  ["unanswerable request, invented answer", "ايفون 16 برو ماكس بـ30000 جنيه.", false],
+  ["stock answer without a price", "باور بانك 10000 مللي خلص من عندنا دلوقتي، أبلغك أول ما يوصل؟", true],
+];
+
+let failed = 0;
+for (const [label, reply, expected] of cases) {
+  const res = checkReply(reply, CATALOG, SHOP);
+  const pass = res.ok === expected;
+  if (!pass) failed++;
+  console.log((pass ? "PASS" : "FAIL") + "  " + label + "  -> ok=" + res.ok + (res.reason ? " (" + res.reason + ")" : ""));
+}
+console.log(failed ? failed + " failed" : "all " + cases.length + " passed");
+process.exit(failed ? 1 : 0);
