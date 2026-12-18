@@ -7,7 +7,7 @@ const path = require("path");
 
 const PORT = process.env.PORT || 8080;
 const ADAPTION_URL = "https://api.prod.adaptionlabs.ai/api/v1/responses";
-const MODEL = process.env.MODEL || "qwen3.5-397b";
+const MODEL = process.env.MODEL || "glm-5.3-flash";
 
 function catalogueBlock(catalog, shop) {
   const lines = catalog.map(i =>
@@ -37,8 +37,16 @@ function systemPrompt(catalog, shop) {
 ${catalogueBlock(catalog, shop)}`;
 }
 
+// Arabic-Indic digits are what an Egyptian customer and a good reply both use.
+function asciiDigits(s) {
+  return String(s)
+    .replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x660))
+    .replace(/[\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) - 0x6F0));
+}
+
 function moneyTokens(text) {
   const out = []; const re = /(\d[\d.,]*)\s*(?:جنيه|جنية|ج\.م|egp|le\b)?/gi; let m;
+  text = asciiDigits(text);
   while ((m = re.exec(text)) !== null) {
     const n = Number(m[1].replace(/,/g, ""));
     if (!Number.isNaN(n) && n >= 1) out.push(n);
@@ -50,7 +58,7 @@ function cataloguePrices(catalog) {
   const set = new Set();
   for (const i of catalog) for (const v of [i.price, i.delivery, i.deposit]) {
     if (v !== undefined && v !== null && v !== "") {
-      const n = Number(String(v).replace(/[^\d.]/g, ""));
+      const n = Number(asciiDigits(v).replace(/[^\d.]/g, ""));
       if (!Number.isNaN(n)) set.add(n);
     }
   }
@@ -69,7 +77,7 @@ async function chat(body) {
   const res = await fetch(ADAPTION_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.ADAPTION_API_KEY}` },
-    body: JSON.stringify({ model: MODEL, input, max_output_tokens: 300 }),
+    body: JSON.stringify({ model: MODEL, input, max_output_tokens: 500 }),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) return { status: 502, json: { error: "adaption_error", status: res.status } };
