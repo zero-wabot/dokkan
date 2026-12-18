@@ -30,7 +30,19 @@ const cases = [
   ["stock answer without a price", "باور بانك 10000 مللي خلص من عندنا دلوقتي، أبلغك أول ما يوصل؟", true],
 ];
 
+// A short answer that relies on the customer's question for the product name.
+const contextCases = [
+  ["answer with no product name, context names one", "الاتنين بـ240 جنيه.", "لو خدت اتنين جراب سيليكون شفاف تعملهم كام؟", true],
+  ["answer with no product name, wrong total", "الاتنين بـ300 جنيه.", "لو خدت اتنين جراب سيليكون شفاف تعملهم كام؟", false],
+];
+
 let failed = 0;
+for (const [label, reply, context, expected] of contextCases) {
+  const res = checkReply(reply, CATALOG, SHOP, context);
+  const pass = res.ok === expected;
+  if (!pass) failed++;
+  console.log((pass ? "PASS" : "FAIL") + "  " + label + "  -> ok=" + res.ok + (res.reason ? " (" + res.reason + ")" : ""));
+}
 for (const [label, reply, expected] of cases) {
   const res = checkReply(reply, CATALOG, SHOP);
   const pass = res.ok === expected;
