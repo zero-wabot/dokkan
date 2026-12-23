@@ -34,6 +34,14 @@ const cases = [
   ["thousands separator in the price", "ايفون 13 بمساحة 128 جيجا بـ 18,500 جنيه، ومتاح قطعتين", true],
   ["thousands separator with a wrong price", "ايفون 13 بمساحة 128 جيجا بـ 19,500 جنيه", false],
   ["product name split across clauses", "ايفون ١٣ بـ ١٨٥٠٠ جنيه، ١٢٨ جيجا، ومتوفر قطعتين", true],
+  // A short answer that names the item only by its category word ("جراب" for
+  // "جراب سيليكون شفاف") or leaves out the capacity digits must still pass
+  // when the price is genuinely on the list.
+  ["bare category word, correct quantity total", "اتنين جراب بـ ٢٤٠ جنيه، بس لو عايز تفاوض هقول لصاحب المحل.", true],
+  ["bare category word, wrong quantity total", "اتنين جراب بـ ٣٠٠ جنيه.", false],
+  ["bare word for a single item, correct price", "الشاحن بـ450 جنيه.", true],
+  ["model number without capacity, correct price", "الآيفون ١٣ بـ ١٨٥٠٠ جنيه، ومتاح عندنا.", true],
+  ["unknown model number with a catalogue price", "ايفون 16 بـ18500 جنيه.", false],
 ];
 
 // A short answer that relies on the customer's question for the product name.
