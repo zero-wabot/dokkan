@@ -20,20 +20,53 @@ function normalize(s) {
     .trim();
 }
 
-// A reply rarely repeats the catalogue string exactly ("الآيفون ١٣ سعة ١٢٨ جيجا"
-// for "ايفون 13 128 جيجا"), so match on the distinctive tokens instead: the
-// longest word plus every number in the name.
-function mentions(haystack, itemName) {
+function wordsOf(name) {
+  return normalize(name).split(" ").filter(Boolean);
+}
+
+// Words that follow a number when it is a capacity or a size, not a model
+// number: "128 جيجا", "10000 مللي", "20 واط".
+const UNIT_WORDS = new Set(["جيجا", "جيجابايت", "ميجا", "ميجابايت", "تيرا", "مللي", "ملي", "واط", "فولت",
+  "امبير", "بوصه", "انش", "لتر", "كجم", "كيلو", "جرام", "مم", "سم", "ساعه", "ساعات", "شهر", "شهور", "ميجابكسل"]);
+
+// The numbers that name the model ("13" in "ايفون 13 128 جيجا"), as opposed to
+// a capacity the customer already knows ("128 جيجا").
+function modelNumbersOf(name) {
+  const toks = wordsOf(name);
+  const out = [];
+  for (let i = 0; i < toks.length; i++) {
+    if (/^\d+$/.test(toks[i])) {
+      const next = toks[i + 1];
+      if (!next || !UNIT_WORDS.has(next)) out.push(toks[i]);
+    }
+  }
+  return out;
+}
+
+// A reply rarely repeats the catalogue string exactly ("الآيفون ١٣ بـ ١٨٥٠٠ جنيه"
+// for "ايفون 13 128 جيجا"), so match on the distinctive tokens instead:
+// - the full name, or
+// - a word no other catalogue item uses ("جراب" for "جراب سيليكون شفاف"), or
+// - the longest word of the name.
+// A model number in the text must be the item's own, so "ايفون 16" never
+// resolves to the iPhone 13. Capacity digits are usually left out of a short
+// answer, so they are never required.
+function mentions(haystack, itemName, allNames = []) {
   const hay = normalize(haystack);
   const name = normalize(itemName);
-  if (!name) return false;
+  if (!name || !hay) return false;
   if (hay.includes(name)) return true;
-  const tokens = name.split(" ").filter(Boolean);
-  const numbers = tokens.filter(t => /^\d+$/.test(t));
-  const words = tokens.filter(t => !/^\d+$/.test(t));
-  if (!numbers.every(n => hay.includes(n))) return false;
-  const longest = words.sort((a, b) => b.length - a.length)[0];
-  return longest ? hay.includes(longest) : numbers.length > 0;
+  const words = wordsOf(itemName).filter(t => !/^\d+$/.test(t));
+  const others = allNames.filter(n => n !== itemName).map(n => wordsOf(n));
+  const own = words.filter(w => w.length >= 3 && !others.some(o => o.includes(w)));
+  const longest = words.slice().sort((a, b) => b.length - a.length)[0];
+  const wordHit = own.some(w => hay.includes(w)) || (longest ? hay.includes(longest) : false);
+  const tokens = new Set(hay.split(" "));
+  const models = modelNumbersOf(itemName);
+  if (models.length) {
+    if (!models.every(n => tokens.has(n))) return false;
+  }
+  return wordHit;
 }
 
 const CURRENCY = "(?:جنيه|جنية|جنيهات|ج\\.م\\.?|egp|le)";
@@ -97,8 +130,8 @@ function checkReply(reply, catalog, shop = {}, context = "") {
   // like "الإجمالي 170 جنيه" can still be checked.
   // A short answer often does not repeat the product name ("الاتنين بـ240 جنيه"),
   // so the customer's last message counts as context for what is being priced.
-  const contextText = normalize(context || "");
-  const replyMentioned = items.filter(i => mentions(text, i.name) || mentions(context || "", i.name));
+  const names = items.map(i => i.name);
+  const replyMentioned = items.filter(i => mentions(text, i.name, names) || mentions(context || "", i.name, names));
   let replyTotals = new Set([0]);
   if (replyMentioned.length > 0 && replyMentioned.length <= 6) {
     for (const item of replyMentioned) {
@@ -114,7 +147,7 @@ function checkReply(reply, catalog, shop = {}, context = "") {
     const claims = claimsIn(clause);
     if (!claims.length) continue;
 
-    let mentioned = items.filter(i => mentions(clause, i.name));
+    let mentioned = items.filter(i => mentions(clause, i.name, names));
     if (mentioned.length === 0) {
       // The clause itself may split a product's name across commas ("ايفون ١٣ بـ ١٨٥٠٠ جنيه، ١٢٨ جيجا"),
       // so fall back to what the whole reply (plus the question) is about.
