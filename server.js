@@ -6,43 +6,6 @@ const fs = require("fs");
 const path = require("path");
 const { checkReply } = require("./guard.js");
 
-const PORT = process.env.PORT || 8080;
-const ADAPTION_URL = "https://api.prod.adaptionlabs.ai/api/v1/responses";
-const MODEL = process.env.MODEL || "glm-5.3-flash";
-const MAX_OUTPUT_TOKENS = 500;
-
-// Public endpoint: keep strangers from draining the Adaption credits.
-const WINDOW_MS = 60 * 60 * 1000;
-const PER_IP_LIMIT = 30;
-const GLOBAL_LIMIT = 600;
-const hits = new Map();
-let globalHits = { count: 0, resetAt: Date.now() + WINDOW_MS };
-
-function rateLimited(ip) {
-  const now = Date.now();
-  if (now > globalHits.resetAt) globalHits = { count: 0, resetAt: now + WINDOW_MS };
-  if (globalHits.count >= GLOBAL_LIMIT) return true;
-  const rec = hits.get(ip);
-  if (!rec || now > rec.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-  } else {
-    if (rec.count >= PER_IP_LIMIT) return true;
-    rec.count++;
-  }
-  globalHits.count++;
-  if (hits.size > 5000) {
-    for (const [k, v] of hits) if (now > v.resetAt) hits.delete(k);
-  }
-  return false;
-}
-
-// Serves the shop page and proxies chat to Adaption. The API key lives in the
-// environment, never in the page and never in the repo.
-const http = require("http");
-const fs = require("fs");
-const path = require("path");
-const { checkReply } = require("./guard.js");
-
 // Security headers, applied to every response.
 const ALLOWED_ORIGINS = new Set([
   "https://dokkan-b3kh.onrender.com",

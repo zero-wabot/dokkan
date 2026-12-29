@@ -127,7 +127,7 @@
 </footer>
 
 <script>
-const WORKER_URL = localStorage.getItem("dokkan_worker") || (location.hostname.endsWith("github.io") ? "https://dokkan.zero-wabot.workers.dev" : location.origin);
+const WORKER_URL = location.hostname.endsWith("github.io") ? "https://dokkan.zero-wabot.workers.dev" : location.origin;
 let history = [];
 
 function parseCatalog(raw) {
@@ -221,10 +221,6 @@ document.getElementById("reset").addEventListener("click", () => {
   document.getElementById("chat").innerHTML = "";
 });
 
-if (location.hash === "#dev") {
-  const w = prompt("Worker URL", WORKER_URL);
-  if (w) { localStorage.setItem("dokkan_worker", w); location.reload(); }
-}
 </script>
 </body>
 </html>
