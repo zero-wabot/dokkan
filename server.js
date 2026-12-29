@@ -36,6 +36,76 @@ function rateLimited(ip) {
   return false;
 }
 
+// Serves the shop page and proxies chat to Adaption. The API key lives in the
+// environment, never in the page and never in the repo.
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const { checkReply } = require("./guard.js");
+
+// Security headers, applied to every response.
+const ALLOWED_ORIGINS = new Set([
+  "https://dokkan-b3kh.onrender.com",
+  "https://zero-wabot.github.io",
+  ...(process.env.APP_ORIGINS ? process.env.APP_ORIGINS.split(",").map(s => s.trim()).filter(Boolean) : []),
+]);
+
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data:",
+  "connect-src 'self' https://fonts.gstatic.com",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+].join("; ");
+
+function applySecurityHeaders(res, origin) {
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "geolocation=(), camera=(), microphone=()");
+  res.setHeader("Content-Security-Policy", CSP);
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  }
+}
+
+const PORT = process.env.PORT || 8080;
+const ADAPTION_URL = "https://api.prod.adaptionlabs.ai/api/v1/responses";
+const MODEL = process.env.MODEL || "glm-5.3-flash";
+const MAX_OUTPUT_TOKENS = 500;
+
+// Public endpoint: keep strangers from draining the Adaption credits.
+const WINDOW_MS = 60 * 60 * 1000;
+const PER_IP_LIMIT = 30;
+const GLOBAL_LIMIT = 600;
+const hits = new Map();
+let globalHits = { count: 0, resetAt: Date.now() + WINDOW_MS };
+
+function rateLimited(ip) {
+  const now = Date.now();
+  if (now > globalHits.resetAt) globalHits = { count: 0, resetAt: now + WINDOW_MS };
+  if (globalHits.count >= GLOBAL_LIMIT) return true;
+  const rec = hits.get(ip);
+  if (!rec || now > rec.resetAt) {
+    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+  } else {
+    if (rec.count >= PER_IP_LIMIT) return true;
+    rec.count++;
+  }
+  globalHits.count++;
+  if (hits.size > 5000) {
+    for (const [k, v] of hits) if (now > v.resetAt) hits.delete(k);
+  }
+  return false;
+}
+
 function deliveryFeeOf(shop) {
   const raw = String(shop.deliveryFee ?? shop.delivery ?? "");
   const m = raw.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x660)).match(/\d+/);
@@ -110,15 +180,17 @@ async function chat(body) {
 }
 
 function send(res, status, obj) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(obj));
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-  if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+  applySecurityHeaders(res, req.headers.origin);
+  if (req.method === "OPTIONS") {
+    if (req.headers.origin && !ALLOWED_ORIGINS.has(req.headers.origin)) { res.writeHead(403); return res.end(); }
+    res.writeHead(204); return res.end();
+  }
 
   if (url.pathname === "/api/health") {
     return send(res, 200, { ok: true, model: MODEL, hasKey: Boolean(process.env.ADAPTION_API_KEY) });
